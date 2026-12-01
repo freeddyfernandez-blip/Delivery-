@@ -2801,6 +2801,12 @@ function getMesDeWeekKey(weekKey) {
 }
 
 // Devuelve el objeto DB correcto para una weekKey (puede ser otro mes)
+function getMesDeDia(weekKey, dia) {
+  const [year, week] = weekKey.split('-W').map(Number);
+  const d = getMondayOf(new Date(year, 0, 4));
+  d.setDate(d.getDate() + (week - 1) * 7 + DIAS.indexOf(dia));
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+}
 function getDBForWeek(weekKey) {
   const mesKey = getMesDeWeekKey(weekKey);
   if (mesKey === mesActual) return DB;
@@ -2810,27 +2816,34 @@ function getDBForWeek(weekKey) {
 }
 
 function getSemana(key) {
-  const dbTarget = getDBForWeek(key);
-  // Si pertenece a otro mes y existe, devolver (read-only safe)
-  if (dbTarget && dbTarget !== DB) {
-    if (!dbTarget.semanas) dbTarget.semanas = {};
-    if (!dbTarget.semanas[key]) {
-      dbTarget.semanas[key] = {};
-      DIAS.forEach(d => { dbTarget.semanas[key][d] = { ingresos:[], gastos:[] }; });
-    }
-    return dbTarget.semanas[key];
-  }
-  // Mes actual
-  if (!DB.semanas[key]) {
-    DB.semanas[key] = {};
-    DIAS.forEach(d => { DB.semanas[key][d] = { ingresos:[], gastos:[] }; });
-  }
-  return DB.semanas[key];
+  const result = {};
+  DIAS.forEach(dia => {
+    const month = getMesDeDia(key, dia);
+    const target = APP_DATA.meses[month] || (APP_DATA.meses[month] = { semanas:{}, cargas:[], gastosMoto:[], gastosPersonales:[] });
+    target.semanas ||= {};
+    target.semanas[key] ||= {};
+    // Prefer existing historical storage; never copy or duplicate a movement.
+    const candidates = Object.values(APP_DATA.meses).map(m => m.semanas?.[key]?.[dia]).filter(d => d && (d.ingresos?.length || d.gastos?.length));
+    result[dia] = candidates[0] || (target.semanas[key][dia] ||= { ingresos:[], gastos:[] });
+  });
+  return result;
 }
 function getMesData(key) {
-  if (!APP_DATA.meses[key]) APP_DATA.meses[key] = { semanas:{}, cargas:[], gastosMoto:[], gastosPersonales:[] };
-  if (!APP_DATA.meses[key].gastosPersonales) APP_DATA.meses[key].gastosPersonales = [];
-  return APP_DATA.meses[key];
+  const data = APP_DATA.meses[key] || { semanas:{}, cargas:[], gastosMoto:[], gastosPersonales:[] };
+  const semanas = {};
+  for (const m of Object.values(APP_DATA.meses)) {
+    for (const [sk, sem] of Object.entries(m.semanas || {})) {
+      for (const dia of DIAS) {
+        const d = sem[dia];
+        if (!d || !(d.ingresos?.length || d.gastos?.length) || getMesDeDia(sk,dia) !== key) continue;
+        semanas[sk] ||= {};
+        const dest = semanas[sk][dia] ||= { ingresos:[], gastos:[] };
+        dest.ingresos.push(...(d.ingresos || []));
+        dest.gastos.push(...(d.gastos || []));
+      }
+    }
+  }
+  return {...data, semanas, gastosPersonales:data.gastosPersonales || []};
 }
 function checkNuevoMes() {
   const keyActual = getMesKey();
@@ -2865,7 +2878,14 @@ function checkNuevoMes() {
     mesActual = keyActual;
   }
 }
-function getAllMeses() { return Object.keys(APP_DATA.meses || {}).sort((a,b) => b.localeCompare(a)); }
+function getAllMeses() {
+  const keys = new Set(Object.keys(APP_DATA.meses || {}));
+  for (const m of Object.values(APP_DATA.meses)) for (const [sk,sem] of Object.entries(m.semanas || {})) for (const dia of DIAS) {
+    const d = sem[dia];
+    if (d && (d.ingresos?.length || d.gastos?.length)) keys.add(getMesDeDia(sk,dia));
+  }
+  return [...keys].sort((a,b) => b.localeCompare(a));
+}
 
 function getTotalesDeMes(key) {
   const data = getMesData(key);
@@ -2977,7 +2997,7 @@ function renderDashboard() {
   document.getElementById('dash-prog-label').textContent = t.bruto > 0 ? `${Math.round(pct)}% del bruto queda como neto` : 'Sin datos aún';
 
   document.getElementById('dash-bruto').textContent = fmt(t.bruto);
-  document.getElementById('dash-total-gastos').textContent = fmt(t.gastosPersonales || 0);
+  document.getElementById('dash-total-gastos').textContent = fmt(t.totalGastos);
   document.getElementById('dash-combustible').textContent = fmt(t.combustible);
   document.getElementById('dash-gastos-moto').textContent = fmt(t.gastosMoto);
   document.getElementById('dash-ganancia').textContent = fmt(t.ganancia);
@@ -3025,7 +3045,7 @@ function renderDelivery() {
   document.getElementById('semana-label').textContent = getWeekLabel(semanaOffset);
   // Mostrar a qué mes pertenece si no es el actual
   const fechaBase = getWeekDates(semanaOffset);
-  const mesTag = !esMesActual ? ' · ' + getMesLabel(mesDeEstaSemana) : '';
+  const mesTag = '';
   document.getElementById('semana-dates').textContent = fechaBase + mesTag;
   const sem = getSemana(key);
 
@@ -3106,9 +3126,6 @@ function renderModalDia() {
 
 // Guarda el mes correcto según la semana del día actual
 function saveParaDia() {
-  const mesKey = getMesDeWeekKey(diaActual.key);
-  APP_DATA.meses[mesKey] = getDBForWeek(diaActual.key) || DB;
-  if (mesKey === mesActual) APP_DATA.meses[mesActual] = DB;
   save();
 }
 function agregarIngreso() {
@@ -5109,7 +5126,7 @@ function getLast5WeeksNeto() {
   const results = [];
   for (let i = -4; i <= 0; i++) {
     const key = getWeekKey(i);
-    const sem = DB.semanas[key];
+    const sem = getSemana(key);
     let bruto = 0, gastos = 0;
     if (sem) {
       DIAS.forEach(dia => {
@@ -5157,8 +5174,9 @@ function renderDashMiniChart() {
 
 function getDiasDelMes() {
   const dias = [];
-  Object.keys(DB.semanas).forEach(sk => {
-    const sem = DB.semanas[sk];
+  const semanas = getMesData(mesActual).semanas;
+  Object.keys(semanas).forEach(sk => {
+    const sem = semanas[sk];
     DIAS.forEach((dia, i) => {
       if (sem[dia]) {
         const bruto = sem[dia].ingresos.reduce((a,v) => a+v, 0);
@@ -5305,10 +5323,11 @@ function renderStatsSemana() {
 /* --- MES --- */
 function renderStatsMes() {
   // Neto por semana
-  const semKeys = Object.keys(DB.semanas).sort();
+  const semanas = getMesData(mesActual).semanas;
+  const semKeys = Object.keys(semanas).sort();
   const semLabels = [], semNetos = [];
   semKeys.forEach(sk => {
-    const sem = DB.semanas[sk];
+    const sem = semanas[sk];
     let bruto = 0, gastos = 0;
     DIAS.forEach(dia => {
       if (sem[dia]) {
@@ -5472,7 +5491,7 @@ function getAutoInsights(t, ratioGastos, dias) {
     if (parseInt(pct) > 20) tips.push({ emoji:'⛽', color:'var(--gold)', msg:`El combustible representa el <strong>${pct}%</strong> del bruto. Considerá optimizar rutas.` });
   }
   if (dias.length > 0) {
-    const diasSem = dias.length / (Object.keys(DB.semanas).length || 1);
+    const diasSem = dias.length / (Object.keys(getMesData(mesActual).semanas).length || 1);
     if (diasSem < 4) tips.push({ emoji:'📅', color:'var(--blue)', msg:`Trabajás en promedio <strong>${diasSem.toFixed(1)} días</strong> por semana. Más días = más ingresos.` });
   }
   if (t.neto > 0) {
