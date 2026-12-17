@@ -1,16 +1,44 @@
 name: Keep Supabase Alive
 
 on:
+  # Ejecuta diariamente para reducir el riesgo de pausa por inactividad.
   schedule:
-    - cron: '0 8 */3 * *'
+    - cron: '0 9 * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-supabase-alive
+  cancel-in-progress: true
 
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Ping Supabase
+      - name: Comprobar disponibilidad de Supabase REST
+        shell: bash
         run: |
-          curl --fail-with-body --silent --show-error --max-time 20 "https://ictognjxntmklzhkronv.supabase.co/rest/v1/usuarios?limit=1" \
-            -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImljdG9nbmp4bnRta2x6aGtyb252Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM1MTA2ODgsImV4cCI6MjA4OTA4NjY4OH0.utxIgFu6GJjmwlUrKtSYogBCpaTZN4ZafaUG4A40rV0"
-          echo "Ping OK"
+          set -euo pipefail
+
+          # limit=0 comprueba la tabla sin descargar ni imprimir registros.
+          HTTP_CODE="$(curl \
+            --silent \
+            --show-error \
+            --output /dev/null \
+            --write-out '%{http_code}' \
+            --max-time 30 \
+            --retry 3 \
+            --retry-all-errors \
+            --retry-delay 10 \
+            "https://ictognjxntmklzhkronv.supabase.co/rest/v1/usuarios?select=*&limit=0" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}")"
+
+          if [[ "$HTTP_CODE" != "200" ]]; then
+            echo "::error::Supabase REST respondió HTTP $HTTP_CODE"
+            exit 1
+          fi
+
+          echo "Supabase REST respondió HTTP 200. No se descargaron registros.";
