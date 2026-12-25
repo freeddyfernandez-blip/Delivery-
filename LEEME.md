@@ -57,9 +57,9 @@ git rm --ignore-unmatch icon-delivery.png && git add -A && git commit -m "Seguri
 ## PASO 2 — Activar el robot anti-sueño
 1. En el repo: pestaña **Actions**. Si pide habilitarlas: **I understand my workflows, go ahead and enable them**.
 2. Elegí **Keep-alive Supabase** → **Run workflow** → **Run workflow**.
-3. En un minuto tiene que quedar en verde ✅ con el mensaje "Supabase despierto".
+3. Esperá a que termine y verificá que la ejecución quede en verde ✅. El robot consulta Supabase sin descargar registros ni modificar pedidos.
 
-Desde ahí corre solo cada 3 días. Si alguna vez falla, GitHub te avisa por mail.
+Desde ahí corre automáticamente todos los días a las 09:00 UTC (06:00 en Paraguay). Si falla, GitHub muestra el error en Actions; revisá esa ejecución antes de asumir que Supabase está protegido.
 
 ---
 
