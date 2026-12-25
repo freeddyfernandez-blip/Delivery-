@@ -1,7 +1,7 @@
 name: Keep Supabase Alive
 
 on:
-  # Ejecuta diariamente para reducir el riesgo de pausa por inactividad.
+  # Comprobación diaria; reduce el riesgo de pausa por inactividad.
   schedule:
     - cron: '0 9 * * *'
   workflow_dispatch:
@@ -18,12 +18,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Descargar configuración de Delivery Pro
+        uses: actions/checkout@v4
+
       - name: Comprobar disponibilidad de Supabase REST
         shell: bash
         run: |
           set -euo pipefail
 
-          # limit=0 comprueba la tabla sin descargar ni imprimir registros.
+          # La anon key ya es pública y está configurada en la app.
+          # Se lee desde index.html para evitar mantener una copia distinta en GitHub Secrets.
+          SUPA_KEY="$(sed -n "s/^const SUPA_KEY = '\\([^']*\\)';$/\\1/p" index.html | head -n 1)"
+
+          if [[ -z "$SUPA_KEY" ]]; then
+            echo "::error::No se encontró SUPA_KEY en index.html. Revisar la configuración de Supabase."
+            exit 1
+          fi
+
           HTTP_CODE="$(curl \
             --silent \
             --show-error \
@@ -34,11 +45,12 @@ jobs:
             --retry-all-errors \
             --retry-delay 10 \
             "https://ictognjxntmklzhkronv.supabase.co/rest/v1/usuarios?select=*&limit=0" \
-            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}")"
+            -H "apikey: ${SUPA_KEY}" \
+            -H "Authorization: Bearer ${SUPA_KEY}")"
 
           if [[ "$HTTP_CODE" != "200" ]]; then
-            echo "::error::Supabase REST respondió HTTP $HTTP_CODE"
+            echo "::error::Supabase REST respondió HTTP $HTTP_CODE. Revisar proyecto, clave pública y disponibilidad."
             exit 1
           fi
 
-          echo "Supabase REST respondió HTTP 200. No se descargaron registros.";
+          echo "Supabase REST respondió HTTP 200. Comprobación completada sin descargar registros."
