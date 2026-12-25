@@ -28,7 +28,7 @@ jobs:
 
           # La anon key ya es pública y está configurada en la app.
           # Se lee desde index.html para evitar mantener una copia distinta en GitHub Secrets.
-          SUPA_KEY="$(sed -n "s/^const SUPA_KEY = '\\([^']*\\)';$/\\1/p" index.html | head -n 1)"
+          SUPA_KEY="$(awk -F"'" '/^const SUPA_KEY = / {print $2; exit}' index.html)"
 
           if [[ -z "$SUPA_KEY" ]]; then
             echo "::error::No se encontró SUPA_KEY en index.html. Revisar la configuración de Supabase."
